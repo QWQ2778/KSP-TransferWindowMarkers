@@ -1,4 +1,4 @@
-<img width="1247" height="1266" alt="image" src="https://github.com/user-attachments/assets/67542c8f-4c0f-4105-8712-42fa8c40e014" /># KSP-TransferWindowMarkers
+KSP-TransferWindowMarkers
 在 KSP 1.12.5 地图上显示行星转移窗口、点火位置和飞船交会提示
 一个受《Spaceflight Simulator》启发的 **KSP 1.12.5** 模组。在飞行地图上选定目标后，模组会用一个小点标出转移窗口或建议点火位置。你自己决定何时加速时间、朝哪里推、推多少。
 
