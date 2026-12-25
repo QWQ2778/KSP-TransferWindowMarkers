@@ -12,9 +12,10 @@ namespace TransferWindowMarkers
             internal Vector3d ExitPosition;
         }
 
-        internal static TransferPlan FindWindow(Orbit parking, Orbit target, double earliest, TransferKind kind)
+        internal static TransferPlan FindWindow(Orbit parking, CelestialBody targetBody, double earliest, TransferKind kind)
         {
             bool immediate = kind == TransferKind.ImmediateInterplanetary;
+            Orbit target = targetBody.orbit;
             Orbit origin = parking.referenceBody.orbit;
             CelestialBody primary = origin.referenceBody;
             double mu = primary.gravParameter;
@@ -24,6 +25,11 @@ namespace TransferWindowMarkers
             double bestScore = double.PositiveInfinity;
             double bestExit = double.NaN;
             double bestFlight = double.NaN;
+            const int departureSlots = 8;
+            const int flightSlots = 6;
+            var alternatives = new (double exit, double flight, double score)[departureSlots * flightSlots];
+            double minFlight = duration * (immediate ? 0.25 : 0.7);
+            double maxFlight = duration * (immediate ? 2.75 : 1.45);
 
             void Evaluate(double exitTime, double flight)
             {
@@ -42,6 +48,11 @@ namespace TransferWindowMarkers
                 double score = (escape.BurnVelocity - parking.getOrbitalVelocityAtUT(escape.BurnTime)).magnitude +
                     0.45 * (incoming - target.getOrbitalVelocityAtUT(arrival)).magnitude +
                     25 * delay / wait;
+                int departureSlot = Math.Min(departureSlots - 1, (int)((exitTime - earliest) / wait * departureSlots));
+                int flightSlot = Math.Min(flightSlots - 1, (int)((flight - minFlight) / (maxFlight - minFlight) * flightSlots));
+                int slot = departureSlot * flightSlots + flightSlot;
+                if (alternatives[slot].flight == 0 || score < alternatives[slot].score)
+                    alternatives[slot] = (exitTime, flight, score);
                 if (score < bestScore)
                 {
                     bestScore = score;
@@ -50,23 +61,52 @@ namespace TransferWindowMarkers
                 }
             }
 
-            TransferPlanner.Search(earliest, wait, duration * (immediate ? 0.25 : 0.7),
-                duration * (immediate ? 2.75 : 1.45), immediate ? 12 : 56, immediate ? 24 : 12,
+            TransferPlanner.Search(earliest, wait, minFlight, maxFlight, immediate ? 12 : 56, immediate ? 24 : 12,
                 Evaluate, () => (bestExit, bestFlight));
             if (!TransferPlanner.Finite(bestExit))
                 return null;
+
+            TransferPlan plan = RefineWindow(parking, targetBody, earliest, kind, bestExit, bestFlight);
+            if (plan != null)
+                return plan;
+
+            Array.Sort(alternatives, (first, second) => first.score.CompareTo(second.score));
+            foreach (var alternative in alternatives)
+            {
+                if (alternative.flight == 0 || (alternative.exit == bestExit && alternative.flight == bestFlight))
+                    continue;
+                plan = RefineWindow(parking, targetBody, earliest, kind, alternative.exit, alternative.flight);
+                if (plan != null)
+                    return plan;
+            }
+            return null;
+        }
+
+        private static TransferPlan RefineWindow(Orbit parking, CelestialBody targetBody, double earliest,
+            TransferKind kind, double bestExit, double bestFlight)
+        {
+            bool immediate = kind == TransferKind.ImmediateInterplanetary;
+            Orbit target = targetBody.orbit;
+            Orbit origin = parking.referenceBody.orbit;
+            CelestialBody primary = origin.referenceBody;
+            double mu = primary.gravParameter;
 
             // Refit using the actual time and offset at the edge of the departing body's SOI.
             double exit = bestExit;
             double arrivalTime = bestExit + bestFlight;
             Vector3d offset = Vector3d.zero;
             Escape refined = default;
-            for (int pass = 0; pass < 7; pass++)
+            for (int pass = 0; pass < 12; pass++)
             {
                 Vector3d r = origin.getRelativePositionAtUT(exit) + offset;
                 Vector3d v = origin.getOrbitalVelocityAtUT(exit);
-                if (!TransferPlanner.TryLambert(mu, r, v, target.getRelativePositionAtUT(arrivalTime),
-                    arrivalTime - exit, out var departure, out _) ||
+                Vector3d targetPosition = target.getRelativePositionAtUT(arrivalTime);
+                if (!TransferPlanner.TryLambert(mu, r, v, targetPosition, arrivalTime - exit, out _, out var incoming))
+                    return null;
+
+                Vector3d aim = TransferPrediction.CaptureAim(targetBody, targetPosition,
+                    incoming - target.getOrbitalVelocityAtUT(arrivalTime));
+                if (!TransferPlanner.TryLambert(mu, r, v, aim, arrivalTime - exit, out var departure, out _) ||
                     (immediate && TransferPlanner.Periapsis(mu, r, departure) <= TransferPlanner.MinimumRadius(primary)) ||
                     !TryEscape(parking, exit, departure - v, out refined))
                     return null;
@@ -89,38 +129,59 @@ namespace TransferWindowMarkers
                     exit = refined.ExitTime;
                     offset = refined.ExitPosition;
                 }
+
+                if (pass >= 5 && refined.BurnTime >= earliest &&
+                    (!immediate || refined.BurnTime < earliest + parking.period) &&
+                    PredictCapture(parking, refined, primary, targetBody))
+                    return CreatePlan(kind, refined, arrivalTime);
             }
 
-            return refined.BurnTime >= earliest && (!immediate || refined.BurnTime < earliest + parking.period)
-                ? CreatePlan(kind, refined, arrivalTime) : null;
+            return null;
+        }
+
+        private static bool PredictCapture(Orbit parking, Escape escape, CelestialBody primary, CelestialBody target)
+        {
+            Orbit escapeOrbit = TransferPrediction.FromBurn(parking, escape.BurnTime, escape.BurnVelocity);
+            return TransferPrediction.TryNextPatch(escapeOrbit, escape.BurnTime, primary, out Orbit cruise) &&
+                TransferPrediction.TryNextPatch(cruise, escapeOrbit.EndUT, target, out Orbit encounter) &&
+                TransferPrediction.CanCapture(encounter);
         }
 
         internal static TransferPlan ReturnToParent(Orbit parking, double earliest)
         {
             Orbit origin = parking.referenceBody.orbit;
-            double mu = origin.referenceBody.gravParameter;
-            double radius = TransferPlanner.MinimumRadius(origin.referenceBody) + 10000;
+            CelestialBody parent = origin.referenceBody;
+            double mu = parent.gravParameter;
+            double safe = TransferPrediction.SafeRadius(parent);
+            double radius = safe + Math.Min(30000, (origin.PeR - safe) / 4);
             double exit = earliest + parking.period;
-            Escape escape = default;
-            double axis = 0;
-            for (int pass = 0; pass < 5; pass++)
+            Vector3d offset = Vector3d.zero;
+            for (int pass = 0; pass < 12; pass++)
             {
-                double originRadius = origin.GetRadiusAtUT(exit);
-                axis = (originRadius + radius) / 2;
-                Vector3d tangent = Vector3d.Exclude(origin.getRelativePositionAtUT(exit).normalized,
-                    origin.getOrbitalVelocityAtUT(exit)).normalized;
-                Vector3d required = tangent * Math.Sqrt(mu * (2 / originRadius - 1 / axis));
-                if (!TryEscape(parking, exit, required - origin.getOrbitalVelocityAtUT(exit), out escape))
+                Vector3d position = origin.getRelativePositionAtUT(exit) + offset;
+                Vector3d velocity = origin.getOrbitalVelocityAtUT(exit);
+                double apocenter = position.magnitude;
+                double axis = (apocenter + radius) / 2;
+                Vector3d tangent = Vector3d.Exclude(position.normalized, velocity).normalized;
+                Vector3d required = tangent * Math.Sqrt(mu * (2 / apocenter - 1 / axis));
+                if (!TryEscape(parking, exit, required - velocity, out Escape escape))
                     return null;
 
                 exit = escape.ExitTime;
+                offset = escape.ExitPosition;
                 if (escape.BurnTime < earliest)
+                {
                     exit += parking.period * Math.Ceiling((earliest - escape.BurnTime) / parking.period);
+                    continue;
+                }
+
+                Orbit escapeOrbit = TransferPrediction.FromBurn(parking, escape.BurnTime, escape.BurnVelocity);
+                if (TransferPrediction.TryNextPatch(escapeOrbit, escape.BurnTime, parent, out Orbit arrival) &&
+                    TransferPrediction.CanCapture(arrival))
+                    return CreatePlan(TransferKind.ReturnToParent, escape, arrival.TimeOfTrueAnomaly(0, escapeOrbit.EndUT));
             }
 
-            return escape.BurnTime >= earliest
-                ? CreatePlan(TransferKind.ReturnToParent, escape, exit + Math.PI * Math.Sqrt(axis * axis * axis / mu))
-                : null;
+            return null;
         }
 
         private static TransferPlan CreatePlan(TransferKind kind, Escape escape, double arrivalTime)
@@ -143,7 +204,7 @@ namespace TransferWindowMarkers
                 return false;
 
             Vector3d forward = projected / projection;
-            for (int pass = 0; pass < 4; pass++)
+            for (int pass = 0; pass < (parking.eccentricity > 0.2 ? 12 : 4); pass++)
             {
                 double speedSquared = exitVelocity.sqrMagnitude + 2 * mu * (1 / radius - 1 / soi);
                 double eccentricity = radius * speedSquared / mu - 1;

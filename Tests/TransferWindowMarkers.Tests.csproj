@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <KspPath Condition="'$(KspPath)' == ''">D:\KSP-ExuisaG-Pressure-Throttle-Test</KspPath>
+    <ManagedPath>$(KspPath)\KSP_x64_Data\Managed</ManagedPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TransferWindowMarkers.csproj" />
+    <Reference Include="Assembly-CSharp;Assembly-CSharp-firstpass;UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.ScreenCaptureModule">
+      <HintPath>$(ManagedPath)\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

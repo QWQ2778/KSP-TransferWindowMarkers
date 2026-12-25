@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
-    <Version>0.1.10</Version>
+    <Version>0.1.14</Version>
     <KspPath Condition="'$(KspPath)' == ''">D:\KSP-ExuisaG-Pressure-Throttle-Test</KspPath>
     <ManagedPath>$(KspPath)\KSP_x64_Data\Managed</ManagedPath>
   </PropertyGroup>

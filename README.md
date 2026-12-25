@@ -1,33 +1,46 @@
-KSP-TransferWindowMarkers
-在 KSP 1.12.5 地图上显示行星转移窗口、点火位置和飞船交会提示
-一个受《Spaceflight Simulator》启发的 **KSP 1.12.5** 模组。在飞行地图上选定目标后，模组会用一个小点标出转移窗口或建议点火位置。你自己决定何时加速时间、朝哪里推、推多少。
+# KSP Transfer Window Markers
 
-## 怎么用
+A mod for Kerbal Space Program 1.12.5 that marks planetary transfer windows, departure burns, and ship rendezvous burns on the flight map. Inspired by Spaceflight Simulator, it leaves time warp, burn direction, and throttle in the player's hands.
 
-1. 让飞船进入稳定、接近圆形的轨道，然后打开飞行地图。
-2. 右键点击目的地，选择原版的 **「设为目标」**。
-3. 找到轨道上的提示点。取消目标后，提示点会消失。
+## How to use
 
-例如，从 Kerbin 轨道去 Mun，或追赶同样绕 Kerbin 运行的空间站，点火点会直接显示在你的飞船轨道上。
+1. Establish a stable orbit and open the flight map. Both circular and elliptical orbits are supported.
+2. Right-click a destination and choose **Set as Target**.
+3. Look for a marker on the orbit. Hover near it to see the transfer window label. Clearing the target or losing a valid solution clears the marker.
 
-## 追踪站等级
+For example, from Kerbin orbit, selecting the Mun or a station orbiting Kerbin puts the departure marker on your vessel's orbit.
 
-| 生涯模式追踪站等级 | 地图提示 |
+## Tracking Station levels
+
+| Career level | Map behavior |
 | --- | --- |
-| 1 级 | 无提示。 |
-| 2 级 | 前往当前天体的直属卫星，或追赶绕同一天体运行的飞船、空间站时，在飞船轨道上显示点火点。跨行星转移也会按当前行星位置给出点火点，这种方案可能更耗燃料。 |
-| 3 级 | 跨行星转移先在出发星球的轨道上显示省油窗口点。进入计划点火前的最后一圈飞船轨道时，自动切换到飞船轨道上的点火点。 |
+| 1 | Transfer markers are locked. |
+| 2 | Shows departure markers on the vessel's orbit for transfers to direct moons, rendezvous with vessels orbiting the same body, and interplanetary transfers based on the current planetary alignment. The latter can require more fuel than waiting for a low-energy window. |
+| 3 | Unlocks additional routes, including returns from a moon to its parent body. For interplanetary transfers, the low-energy window first appears on the departure planet's orbit. It moves to the vessel's orbit for the final orbit before the planned burn. |
 
-沙盒和科学模式按 3 级处理。
+Sandbox and Science modes use level 3.
 
-## 怎么看跨行星窗口点
+## Reading the markers
 
-- **白点**表示出发星球下一次经过这个位置，就是计划使用的转移窗口。
-- **比出发星球轨道色稍暗的点**表示还要等一圈或几圈。
-- 鼠标靠近提示点时，可以看到「转移窗口」标签。
+- **Departure planet's orbit:** A white marker means the planet's next pass through the point is the planned window. A darker marker means the window is on a later revolution.
+- **Vessel's orbit:** For transfers to direct moons and for vessel rendezvous, a darker marker means to skip the next pass. A brighter marker means the next pass is the planned departure.
 
-提示点提供位置参考。玩家自行控制时间加速和点火，模组也不会创建机动节点。
+A vessel rendezvous route must predict a pass within **500 m** of a target orbiting the same body. A planetary or lunar transfer must reach the target's sphere of influence with a safe periapsis for a manual capture burn. When the target is a moon of another planet, the first leg goes to the parent planet. The mod computes the next leg once the vessel is in orbit around that planet.
 
-## 第三方代码
+## Build and install
 
-Lambert 求解器的许可和版权声明见 [Lambert-LICENSE.txt](Lambert-LICENSE.txt)。
+On Windows, with the .NET SDK and KSP 1.12.5 installed, build from the repository root. Substitute your game folder for the example path.
+
+```powershell
+dotnet build .\TransferWindowMarkers.csproj -c Release '-p:KspPath=C:\Games\Kerbal Space Program'
+```
+
+Copy `bin/Release/net472/TransferWindowMarkers.dll` to `GameData/TransferWindowMarkers/Plugins/` and `Lambert-LICENSE.txt` to `GameData/TransferWindowMarkers/`. Restart KSP to load the plugin.
+
+## Testing
+
+The [in-game test project](Tests) covers rendezvous from eccentric orbits, celestial capture, Tracking Station levels, and flight map markers. The test harness uses the `ExuisaGPressureThrottle` save as a vessel template and creates a separate test save. The v0.1.14 build passed 63 automated checks in KSP 1.12.5.
+
+## License
+
+The project uses the [BSD 3-Clause License](LICENSE). See [Lambert-LICENSE.txt](Lambert-LICENSE.txt) for the Lambert solver's copyright and license.

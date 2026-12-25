@@ -94,8 +94,7 @@ namespace TransferWindowMarkers
             float size = onPlanetOrbit ? 14 : 12;
             var centre = new Vector2(point.x, Screen.height - point.y);
             var bounds = new Rect(centre.x - size / 2, centre.y - size / 2, size, size);
-            if (!laterWindowPass && (plan.Kind == TransferKind.BetweenBodies || plan.Kind == TransferKind.ImmediateInterplanetary ||
-                (plan.Kind == TransferKind.Local && vessel.orbit.referenceBody.isStar)))
+            if (onPlanetOrbit && !laterWindowPass)
             {
                 if (markerTexture == null)
                     markerTexture = CreateMarkerTexture(new Color32(156, 175, 190, 255));
@@ -105,14 +104,20 @@ namespace TransferWindowMarkers
             {
                 if (tintedMarkerTexture == null)
                     tintedMarkerTexture = CreateMarkerTexture(new Color32(235, 235, 235, 255));
-                Color tint = laterWindowPass
-                    ? GetOrbitLineColor(vessel.orbit.referenceBody.orbitDriver) * 0.82f
-                    : Color.Lerp(GetVesselOrbitColor(), Color.white, 0.21f);
+                bool whiteBurn = plan.Kind == TransferKind.BetweenBodies || plan.Kind == TransferKind.ImmediateInterplanetary ||
+                    (plan.Kind == TransferKind.Local && vessel.orbit.referenceBody.isStar);
+                Color tint = Color.white;
+                if (onPlanetOrbit)
+                    tint = GetOrbitLineColor(vessel.orbit.referenceBody.orbitDriver) * 0.82f;
+                else if (laterWindowPass)
+                    tint = GetVesselOrbitColor() * 0.68f;
+                else if (!whiteBurn)
+                    tint = Color.Lerp(GetVesselOrbitColor(), Color.white, 0.38f);
                 tint.a = 1;
                 DrawMarker(bounds, tintedMarkerTexture, tint);
             }
 
-            if (ShouldShowWindowTooltip(plan.Kind, centre, Event.current.mousePosition))
+            if (ShouldShowWindowTooltip(centre, Event.current.mousePosition))
                 DrawWindowTooltip(centre);
         }
 
@@ -143,10 +148,10 @@ namespace TransferWindowMarkers
             return renderer != null ? renderer.orbitColor : driver.orbitColor;
         }
 
-        internal static bool ShouldShowWindowTooltip(TransferKind kind, Vector2 marker, Vector2 mouse)
+        internal static bool ShouldShowWindowTooltip(Vector2 marker, Vector2 mouse)
         {
             const float hoverRadius = 14;
-            return kind == TransferKind.BetweenBodies && (mouse - marker).sqrMagnitude <= hoverRadius * hoverRadius;
+            return (mouse - marker).sqrMagnitude <= hoverRadius * hoverRadius;
         }
 
         private void DrawWindowTooltip(Vector2 marker)
@@ -189,8 +194,9 @@ namespace TransferWindowMarkers
             double now = Planetarium.GetUniversalTime();
             Orbit marked = plan.MarkerOrbit(parking, now);
             onPlanetOrbit = marked != parking;
-            // The same orbital point repeats every year, but only the planned pass is the window.
-            laterWindowPass = onPlanetOrbit && plan.BurnTime - now >= marked.period;
+            laterWindowPass = plan.BurnTime - now >= marked.period &&
+                (onPlanetOrbit || plan.Kind == TransferKind.Rendezvous ||
+                    (plan.Kind == TransferKind.Local && !parking.referenceBody.isStar));
             Vector3 world = ScaledSpace.LocalToScaledSpace(marked.getPositionAtUT(plan.BurnTime));
             point = camera.WorldToScreenPoint(world);
             return point.z > 0 && point.x >= 0 && point.x < Screen.width && point.y >= 0 && point.y < Screen.height;

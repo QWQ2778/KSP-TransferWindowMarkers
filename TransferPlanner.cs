@@ -40,8 +40,7 @@ namespace TransferWindowMarkers
 
         internal static bool IsParkingOrbit(Orbit orbit)
         {
-            return IsBound(orbit) && orbit.eccentricity <= 0.2 &&
-                orbit.PeR > MinimumRadius(orbit.referenceBody) &&
+            return IsBound(orbit) && orbit.PeR > MinimumRadius(orbit.referenceBody) &&
                 orbit.ApR < orbit.referenceBody.sphereOfInfluence;
         }
 
@@ -101,12 +100,16 @@ namespace TransferWindowMarkers
         internal static TransferPlan Find(Orbit source, Orbit destination, TransferKind kind, double now)
         {
             double earliest = now + 12;
+            CelestialBody targetBody = kind == TransferKind.Rendezvous || kind == TransferKind.ReturnToParent
+                ? null : destination.referenceBody.orbitingBodies.Find(body => body.orbit == destination);
             if (kind == TransferKind.BetweenBodies || kind == TransferKind.ImmediateInterplanetary)
-                return EjectionPlanner.FindWindow(source, destination, earliest, kind);
+                return targetBody == null ? null : EjectionPlanner.FindWindow(source, targetBody, earliest, kind);
             if (kind == TransferKind.ReturnToParent)
                 return EjectionPlanner.ReturnToParent(source, earliest);
 
             bool rendezvous = kind == TransferKind.Rendezvous;
+            if (!rendezvous && targetBody == null)
+                return null;
             double duration = HohmannTime(source, destination);
             double wait = rendezvous
                 ? Math.Max(source.period, Math.Min(SynodicPeriod(source, destination), 12 * source.period))
@@ -133,11 +136,29 @@ namespace TransferWindowMarkers
                     deltaV += (destination.getOrbitalVelocityAtUT(arrival) - incoming).magnitude;
 
                 double score = deltaV + (burn - earliest) / source.period * 3;
-                if (score < bestScore)
+                if (score >= bestScore)
+                    return;
+
+                if (!rendezvous)
                 {
-                    bestScore = score;
-                    best = new TransferPlan { Kind = kind, BurnTime = burn, ArrivalTime = arrival, BurnVelocity = departure };
+                    Vector3d aim = TransferPrediction.CaptureAim(targetBody, targetPosition,
+                        incoming - destination.getOrbitalVelocityAtUT(arrival));
+                    if (!TryLambert(mu, r, v, aim, flight, out departure, out _) ||
+                        Periapsis(mu, r, departure) <= minimumRadius)
+                        return;
+
+                    Orbit transfer = TransferPrediction.FromBurn(source, burn, departure);
+                    if (!TransferPrediction.TryNextPatch(transfer, burn, targetBody, out Orbit encounter) ||
+                        !TransferPrediction.CanCapture(encounter))
+                        return;
                 }
+
+                var candidate = new TransferPlan { Kind = kind, BurnTime = burn, ArrivalTime = arrival, BurnVelocity = departure };
+                if (rendezvous && !PredictRendezvous(source, destination, candidate))
+                    return;
+
+                bestScore = score;
+                best = candidate;
             }
 
             Search(earliest, wait, minFlight, maxFlight, rendezvous ? 84 : 40, 12,
@@ -147,10 +168,21 @@ namespace TransferWindowMarkers
             {
                 // A same-radius phasing orbit supplies the full-revolution solutions that Lambert omits.
                 TransferPlan phasing = FindCircularPhasing(source, destination, earliest, minimumRadius, out double phasingCost);
-                if (phasing != null && phasingCost < bestScore)
+                if (phasing != null && phasingCost < bestScore && PredictRendezvous(source, destination, phasing))
                     best = phasing;
             }
             return best;
+        }
+
+        private static bool PredictRendezvous(Orbit source, Orbit target, TransferPlan plan)
+        {
+            Orbit transfer = TransferPrediction.FromBurn(source, plan.BurnTime, plan.BurnVelocity);
+            TransferPrediction.PredictNextPatch(transfer, plan.BurnTime, null);
+            if (transfer.patchEndTransition != Orbit.PatchTransitionType.FINAL && transfer.EndUT < plan.ArrivalTime)
+                return false;
+
+            Vector3d miss = transfer.getRelativePositionAtUT(plan.ArrivalTime) - target.getRelativePositionAtUT(plan.ArrivalTime);
+            return miss.sqrMagnitude <= 500 * 500;
         }
 
         private static TransferPlan FindCircularPhasing(Orbit source, Orbit target, double burn,
